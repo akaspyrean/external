@@ -1,7 +1,7 @@
 {
-  "total": 354822,
-  "display": "354,822",
-  "updated": "2026-11-28T03:40:31+00:00",
+  "total": 355178,
+  "display": "355,178",
+  "updated": "2026-11-29T02:45:30+00:00",
   "rules": {
     "direct": {
       "list": 110059,
@@ -20,8 +20,8 @@
       "yaml": 1572
     },
     "ad": {
-      "list": 216826,
-      "yaml": 216826
+      "list": 217182,
+      "yaml": 217182
     }
   },
   "formats_consistent": true,
