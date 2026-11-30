@@ -1,8 +1,8 @@
 # ----------------------------------------
 # NAME:        Proxy
-# UPDATED:     28 Nov 2026 03:40 UTC
-# TOTAL:       26270
-# DOMAIN:      26258
+# UPDATED:     30 Nov 2026 03:04 UTC
+# TOTAL:       26271
+# DOMAIN:      26259
 # IP-RELATED:  12
 # HOMEPAGE:    https://github.com/akaspyrean/external
 # ----------------------------------------
@@ -20767,6 +20767,7 @@ payload:
   - "DOMAIN-SUFFIX,snjulebu.com"
   - "DOMAIN-SUFFIX,snk-corp.co.jp"
   - "DOMAIN-SUFFIX,snk-corp.info"
+  - "DOMAIN-SUFFIX,snkesports.com"
   - "DOMAIN-SUFFIX,snkplaymore.info"
   - "DOMAIN-SUFFIX,snmc.io"
   - "DOMAIN-SUFFIX,snow.me"
