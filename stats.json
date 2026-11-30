@@ -1,15 +1,15 @@
 {
-  "total": 355178,
-  "display": "355,178",
-  "updated": "2026-11-29T02:45:30+00:00",
+  "total": 355510,
+  "display": "355,510",
+  "updated": "2026-11-30T03:04:31+00:00",
   "rules": {
     "direct": {
       "list": 110059,
       "yaml": 110059
     },
     "proxy": {
-      "list": 26270,
-      "yaml": 26270
+      "list": 26271,
+      "yaml": 26271
     },
     "ai": {
       "list": 95,
@@ -20,8 +20,8 @@
       "yaml": 1572
     },
     "ad": {
-      "list": 217182,
-      "yaml": 217182
+      "list": 217513,
+      "yaml": 217513
     }
   },
   "formats_consistent": true,
