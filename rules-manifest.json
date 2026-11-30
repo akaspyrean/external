@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "commit": "d5d215710f7917a2e5a8dd04ec7946899ffb40b6",
-  "generated_at": "2026-11-29T02:45:58+00:00",
+  "commit": "6bef25be5596219a0060d05413fc346ce5d21270",
+  "generated_at": "2026-11-30T03:04:39+00:00",
   "count": 8,
   "files": [
     {
@@ -21,8 +21,8 @@
     },
     {
       "path": "rules/ad.yaml",
-      "size": 8823106,
-      "sha256": "c84bf7fac7b49073f8afed85720d4eed2fb875b3396592110853d91c84ffb114"
+      "size": 8836175,
+      "sha256": "9de826aed837142e586ef777aae88af2d93d6aa86182f8a9eb510093206ad5a5"
     },
     {
       "path": "rules/ai.yaml",
@@ -41,8 +41,8 @@
     },
     {
       "path": "rules/proxy.yaml",
-      "size": 912271,
-      "sha256": "57bfb7af12562bbea5f820b32458e980df1d764b22240e01a3758e894ff3fcc2"
+      "size": 912306,
+      "sha256": "11873da2e6758d3d35d09b969fb9f1193b56f63c6e83f4d0ebe2e87cb39a42af"
     }
   ]
 }
