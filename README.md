@@ -111,20 +111,20 @@ External 提供 **两套配置文件** 与 **五套同步规则集**，覆盖直
 proxy-groups:
   - name: 扶梯出行      # 主出口
     type: select
-    proxies: [自动优选, 人工优选]
+    proxies: [自动优选, 人工选择]
   - name: 人工智能      # AI 专用
     type: select
-    proxies: [人工优选, 自动优选]
+    proxies: [人工选择, 自动优选]
   - name: 影音视听      # 流媒体专用
     type: select
-    proxies: [人工优选, 自动优选]
+    proxies: [人工选择, 自动优选]
   - name: 自动优选
     type: url-test
     url: https://cp.cloudflare.com/generate_204
     interval: 300
     tolerance: 50
     proxies: [有效节点列表]
-  - name: 人工优选
+  - name: 人工选择
     type: select
     proxies: [有效节点列表]
 ```
@@ -135,10 +135,20 @@ proxy-groups:
 
 | 机制 | 详情 |
 | --- | --- |
-| **触发** | 定时 (每日 UTC 0:00) + 手动触发 |
-| **完整性** | 每次提交包含完整规则集 + 统计对比 |
-| **版本控制** | 直接维护在 `main`，建议客户端 `update-interval: 86400` |
-| **固定版本** | 引用具体 commit SHA 的 raw 链接 |
+| **触发** | 定时 (每日 UTC 0:30) + 手动触发（位于 [internal](https://github.com/akaspyrean/internal) 构建仓库） |
+| **完整性** | 每次发布包含完整规则集 + Manifest + Minisign 签名 |
+| **版本控制** | **正式发布以 Release 托管**，版本号 `YYYY.MM.DD.N`（UTC 日期 + 同日序号），Tag 形如 `rules-v2026.11.30.1` |
+| **固定版本** | 新客户端通过 `/releases/latest/download/<asset>` 或 Releases API 获取；旧客户端仍可用 main 分支静态文件（过渡期保留） |
+
+### 双轨接入（迁移期）
+
+| 入口 | 适用客户端 | 说明 |
+| --- | --- | --- |
+| **Release（推荐）** | ClashEdge v0.2.0+ | 经 Minisign 验签 + 哈希校验 + 防降级保护，自动增量下载 |
+| **main 静态文件（过渡）** | 旧版 ClashEdge、Shadowrocket、Parser 模式 | 仍可访问 `raw.githubusercontent.com/akaspyrean/external/main/...`，不再高频更新 |
+
+> 迁移完成后，main 分支上的静态规则和 geodata 将停止更新；届时本 README
+> 将移除旧入口说明。详见 [ClashEdge 发布说明](https://github.com/akaspyrean/clashedge/releases)。
 
 ---
 
@@ -212,7 +222,7 @@ external/
 │   ├── ai.yaml / .list        # AI 服务规则
 │   ├── media.yaml / .list     # 影音媒体规则
 │   └── ad.yaml / .list        # 广告拦截规则
-├── geodata/                   # GeoIP / GeoSite / Country.mmdb (Git LFS)
+├── geodata/                   # GeoIP / GeoSite / Country.mmdb (Git 仓库直接托管，已移除 LFS 声明)
 ├── filter.sh                  # 规则过滤/转换脚本 (内部)
 ├── stats.json                 # 规则统计 (自动生成)
 ├── mailmap.txt                # Git 提交者映射

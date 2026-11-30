@@ -1,0 +1,195 @@
+name: Template Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "config/**"
+      - "community-overrides/**"
+      - ".github/workflows/template-check.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "config/**"
+      - "community-overrides/**"
+      - ".github/workflows/template-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  template-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出 main
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 与 Node
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 安装依赖
+        run: |
+          pip install pyyaml --quiet
+
+      - name: JS 语法检查（config/*.js 与 community-overrides 下的 JS）
+        run: |
+          node --check config/mihomo-override.js
+          find community-overrides -name '*.js' -print0 | xargs -0 -r node --check
+
+      - name: INI 结构检查（config/shadowrocket.conf：无 Markdown 围栏 + 合法 section + 行语法）
+        run: |
+          python3 - <<'PY'
+          import re, sys
+
+          # Shadowrocket INI 方言：[General]/[Proxy Group] 段为 key = value；
+          # [Rule] 段为逗号分隔的规则行（不是 key=value），需按规则类型校验。
+          SECTION_RE = re.compile(r"^\[([^\]]+)\]\s*$")
+          KV_RE = re.compile(r"^[^=#;][^=]*=")
+          RULE_TYPES = {
+              "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD",
+              "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "GEOSITE",
+              "USER-AGENT", "URL-REGEX", "PROCESS-NAME", "RULE-SET",
+              "FINAL", "AND", "OR", "NOT",
+          }
+
+          text = open("config/shadowrocket.conf", encoding="utf-8").read()
+          assert "```" not in text, "shadowrocket.conf 仍包含 Markdown 围栏"
+
+          sections = []
+          errors = []
+          current = None
+          for lineno, raw in enumerate(text.splitlines(), 1):
+              line = raw.strip()
+              if not line or line.startswith("#") or line.startswith(";"):
+                  continue
+              m = SECTION_RE.match(line)
+              if m:
+                  current = m.group(1)
+                  sections.append(current)
+                  continue
+              if current == "Rule":
+                  rtype = line.split(",", 1)[0].strip().upper()
+                  if rtype not in RULE_TYPES:
+                      errors.append(f"line {lineno}: [Rule] 段非法规则类型 {rtype!r}")
+              elif current in ("General", "Proxy Group"):
+                  if not KV_RE.match(line):
+                      errors.append(f"line {lineno}: [{current}] 段行缺少 'key = value' 形式: {line!r}")
+
+          assert "General" in sections, "缺少 [General] 段"
+          assert "Rule" in sections, "缺少 [Rule] 段"
+          if errors:
+              print("❌ shadowrocket.conf 校验失败：")
+              for e in errors:
+                  print(f"  - {e}")
+              sys.exit(1)
+          print(f"shadowrocket.conf 校验通过，sections={sections}")
+          PY
+
+      - name: YAML 解析检查（config/ParsersforClash.yml 必须是纯净 YAML，无 Markdown 围栏）
+        run: |
+          python3 - <<'PY'
+          import yaml, sys
+          doc = yaml.safe_load(open("config/ParsersforClash.yml", encoding="utf-8"))
+          assert isinstance(doc, dict), "ParsersforClash.yml 顶层必须为映射"
+          assert "parsers" in doc, "ParsersforClash.yml 缺少 parsers 键"
+          text = open("config/ParsersforClash.yml", encoding="utf-8").read()
+          assert "```" not in text, "ParsersforClash.yml 仍包含 Markdown 围栏"
+          print(f"ParsersforClash.yml 解析通过，parsers 数={len(doc['parsers'])}")
+          PY
+
+      - name: 社区覆盖文件校验（community-overrides/）
+        run: |
+          python3 - <<'PY'
+          import ipaddress, sys
+          from pathlib import Path
+
+          # 仅校验规则清单文件；.md 文档（README 等）不参与文件名白名单。
+          ALLOWED_LISTS = {
+            "override-direct.list", "override-proxy.list", "override-ai.list",
+            "override-media.list", "override-ad.list", "whitelist-ad.list",
+          }
+          ALLOWED_TYPES = {
+            "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6",
+          }
+
+          base = Path("community-overrides")
+          if not base.is_dir():
+            print("community-overrides/ 不存在，跳过校验")
+            sys.exit(0)
+
+          errors = []
+          validated = 0
+          for file in sorted(base.iterdir()):
+            if not file.is_file():
+              errors.append(f"{file.name}: 非文件项（仅允许白名单清单与 .md 文档）")
+              continue
+            if file.suffix == ".md":
+              continue  # 文档文件：只允许存在，不校验规则语法
+            if file.name not in ALLOWED_LISTS:
+              errors.append(f"{file.name}: 不在允许的清单文件名白名单中")
+              continue
+            validated += 1
+            for lineno, raw in enumerate(file.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+              line = raw.strip()
+              if not line or line.startswith("#"):
+                continue
+              rtype = line.split(",", 1)[0].strip().upper()
+              if rtype not in ALLOWED_TYPES:
+                errors.append(f"{file.name}:{lineno} 非法规则类型 {rtype}")
+              parts = line.split(",")
+              if len(parts) > 2 and parts[2].strip() not in ("no-resolve",):
+                errors.append(f"{file.name}:{lineno} 非法附加参数 {parts[2:]}")
+              if rtype in ("IP-CIDR", "IP-CIDR6"):
+                try:
+                  ipaddress.ip_network(parts[1].strip(), strict=False)
+                except ValueError as exc:
+                  errors.append(f"{file.name}:{lineno} 非法网段 {parts[1]}: {exc}")
+            print(f"{file.name}: 校验通过")
+
+          if errors:
+            print("❌ 社区覆盖校验失败：")
+            for e in errors:
+              print(f"  - {e}")
+            sys.exit(1)
+          print(f"✅ 社区覆盖文件全部通过校验（校验清单 {validated} 个；.md 文档跳过）")
+          PY
+
+      - name: 规则统计一致性检查（YAML 与 LIST 条目数一致；仅检查，不提交）
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          names = ["direct", "proxy", "ai", "media", "ad"]
+          stats = {}
+          total = 0
+          mismatches = {}
+          for name in names:
+            list_path = Path(f"rules/{name}.list")
+            yaml_path = Path(f"rules/{name}.yaml")
+            if not list_path.is_file():
+              print(f"缺少 rules/{name}.list（双轨过渡期 main 静态规则保留）")
+              continue
+            list_count = sum(1 for line in list_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                             if line.strip() and not line.lstrip().startswith("#"))
+            yaml_count = sum(1 for line in yaml_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                             if line.lstrip().startswith("- ")) if yaml_path.is_file() else 0
+            stats[name] = {"list": list_count, "yaml": yaml_count}
+            total += list_count
+            if list_count != yaml_count:
+              mismatches[name] = {"list": list_count, "yaml": yaml_count}
+          stats["total"] = total
+          stats["formats_consistent"] = not bool(mismatches)
+          stats["mismatches"] = mismatches
+          print(json.dumps(stats, ensure_ascii=False, indent=2))
+          if mismatches:
+            print("❌ 发现 YAML/LIST 条目数不一致：", json.dumps(mismatches))
+            raise SystemExit(1)
+          print("✅ 规则统计格式一致")
+          PY
