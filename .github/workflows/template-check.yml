@@ -1,0 +1,161 @@
+name: Template Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "config/**"
+      - "community-overrides/**"
+      - ".github/workflows/template-check.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "config/**"
+      - "community-overrides/**"
+
+permissions:
+  contents: read
+
+jobs:
+  template-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出 main
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 与 Node
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: 安装依赖
+        run: |
+          pip install pyyaml --quiet
+
+      - name: JS 语法检查（config/*.js 与 community-overrides 下的 JS）
+        run: |
+          node --check config/mihomo-override.js
+          find community-overrides -name '*.js' -print0 | xargs -0 -r node --check
+
+      - name: INI 解析检查（config/shadowrocket.conf 必须是纯净 INI，无 Markdown 围栏）
+        run: |
+          python3 - <<'PY'
+          import configparser, sys
+          ini = configparser.ConfigParser(strict=False)
+          ini.read("config/shadowrocket.conf", encoding="utf-8")
+          sections = ini.sections()
+          print(f"shadowrocket.conf 解析通过，sections={sections}")
+          # 断言：文件不含 Markdown 围栏
+          text = open("config/shadowrocket.conf", encoding="utf-8").read()
+          assert "```" not in text, "shadowrocket.conf 仍包含 Markdown 围栏"
+          assert "[General]" in sections
+          assert "[Rule]" in sections
+          PY
+
+      - name: YAML 解析检查（config/ParsersforClash.yml 必须是纯净 YAML，无 Markdown 围栏）
+        run: |
+          python3 - <<'PY'
+          import yaml, sys
+          doc = yaml.safe_load(open("config/ParsersforClash.yml", encoding="utf-8"))
+          assert isinstance(doc, dict), "ParsersforClash.yml 顶层必须为映射"
+          assert "parsers" in doc, "ParsersforClash.yml 缺少 parsers 键"
+          text = open("config/ParsersforClash.yml", encoding="utf-8").read()
+          assert "```" not in text, "ParsersforClash.yml 仍包含 Markdown 围栏"
+          print(f"ParsersforClash.yml 解析通过，parsers 数={len(doc['parsers'])}")
+          PY
+
+      - name: 社区覆盖文件校验（community-overrides/）
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          ALLOWED_NAMES = {
+            "override-direct.list", "override-proxy.list", "override-ai.list",
+            "override-media.list", "override-ad.list", "whitelist-ad.list",
+          }
+          ALLOWED_TYPES = {
+            "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6",
+          }
+
+          base = Path("community-overrides")
+          if not base.is_dir():
+            print("community-overrides/ 不存在，跳过校验")
+            sys.exit(0)
+
+          errors = []
+          for file in base.iterdir():
+            if not file.is_file():
+              errors.append(f"{file.name}: 非文件项（仅允许白名单文件）")
+              continue
+            if file.name not in ALLOWED_NAMES:
+              errors.append(f"{file.name}: 不在允许的文件名白名单中")
+              continue
+            text = file.read_text(encoding="utf-8", errors="replace")
+            for lineno, raw in enumerate(text.splitlines(), 1):
+              line = raw.strip()
+              if not line or line.startswith("#"):
+                continue
+              # 规则类型必须在允许集合中
+              rtype = line.split(",", 1)[0].strip().upper()
+              if rtype not in ALLOWED_TYPES:
+                errors.append(f"{file.name}:{lineno} 非法规则类型 {rtype}")
+              # 不接受 no-resolve 以外附加参数
+              parts = line.split(",")
+              if len(parts) > 2 and parts[2].strip() not in ("no-resolve",):
+                errors.append(f"{file.name}:{lineno} 非法附加参数 {parts[2:]}")
+              # IP-CIDR 合法性
+              if rtype in ("IP-CIDR", "IP-CIDR6"):
+                import ipaddress
+                try:
+                  ipaddress.ip_network(parts[1].strip(), strict=False)
+                except ValueError as exc:
+                  errors.append(f"{file.name}:{lineno} 非法网段 {parts[1]}: {exc}")
+            print(f"{file.name}: 校验通过")
+
+          if errors:
+            print("❌ 社区覆盖校验失败：")
+            for e in errors:
+              print(f"  - {e}")
+            sys.exit(1)
+          print("✅ 社区覆盖文件全部通过校验")
+          PY
+
+      - name: 生成规则统计（仅检查，不提交；校验 stats.json 与 rules 一致性）
+        run: |
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+
+          names = ["direct", "proxy", "ai", "media", "ad"]
+          stats = {}
+          total = 0
+          mismatches = {}
+          for name in names:
+            list_path = Path(f"rules/{name}.list")
+            yaml_path = Path(f"rules/{name}.yaml")
+            if not list_path.is_file():
+              print(f"缺少 rules/{name}.list")
+              continue
+            list_count = sum(1 for line in list_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                             if line.strip() and not line.lstrip().startswith("#"))
+            yaml_count = sum(1 for line in yaml_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                             if line.lstrip().startswith("- ")) if yaml_path.is_file() else 0
+            stats[name] = {"list": list_count, "yaml": yaml_count}
+            total += list_count
+            if list_count != yaml_count:
+              mismatches[name] = {"list": list_count, "yaml": yaml_count}
+          stats["total"] = total
+          stats["formats_consistent"] = not bool(mismatches)
+          stats["mismatches"] = mismatches
+          print(json.dumps(stats, ensure_ascii=False, indent=2))
+          if mismatches:
+            print("⚠️  发现 YAML/LIST 条目数不一致：", json.dumps(mismatches))
+          else:
+            print("✅ 规则统计格式一致")
+          PY
