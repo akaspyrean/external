@@ -1,0 +1,103 @@
+name: Sign Rules Manifest
+
+# 由 internal 的 Rules Release 工作流在创建草稿 Release 并上传全部资产后，
+# 通过 repository_dispatch（event_type=rules-manifest-sign）触发。
+# Minisign 私钥只存在于本仓库的 Actions Secrets，因此签名在本仓库执行；
+# 验签、正式发布与 Latest 仍由 internal 在拿到签名后完成。
+
+on:
+  repository_dispatch:
+    types: [rules-manifest-sign]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rules-manifest-sign
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 校验触发参数
+        env:
+          TAG: ${{ github.event.client_payload.tag }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^rules-v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$'; then
+            echo "::error::client_payload.tag 非法: '$TAG'"
+            exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: 安装 minisign 与 expect
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign expect
+
+      - name: 从草稿 Release 下载 Manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf sign-work && mkdir -p sign-work
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern rules-manifest.json --dir sign-work
+          test -s sign-work/rules-manifest.json
+
+      - name: 签名 Manifest 并用 minisign.pub 自验
+        env:
+          MINISIGN_PRIVATE_KEY: ${{ secrets.MINISIGN_PRIVATE_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MINISIGN_PRIVATE_KEY:-}" ]; then
+            echo "::error::MINISIGN_PRIVATE_KEY 未配置：无法签名 rules-manifest.json"
+            exit 1
+          fi
+          printf '%s\n' "$MINISIGN_PRIVATE_KEY" > /tmp/minisign.key.raw
+          # 支持两种 Secret 形态：裸密钥文本 / base64 封装的完整 minisign 密钥文件
+          if head -n 1 /tmp/minisign.key.raw | grep -q '^untrusted comment:'; then
+            cp /tmp/minisign.key.raw /tmp/minisign.key
+          else
+            base64 -d /tmp/minisign.key.raw > /tmp/minisign.key
+          fi
+          chmod 600 /tmp/minisign.key
+          echo "key lines: $(wc -l < /tmp/minisign.key)"
+          echo "header ok: $(head -n 1 /tmp/minisign.key | grep -q '^untrusted comment:' && echo yes || echo no)"
+
+          cat > /tmp/sign.exp <<'EXPECT_EOF'
+          set timeout 60
+          spawn minisign -Sm sign-work/rules-manifest.json -s /tmp/minisign.key
+          expect {
+              -re {assword} {
+                  send "$env(MINISIGN_PASSWORD)\r"
+                  exp_continue
+              }
+              eof
+          }
+          lassign [wait] _ _ _ rc
+          exit $rc
+          EXPECT_EOF
+          expect /tmp/sign.exp
+          rm -f /tmp/minisign.key /tmp/minisign.key.raw
+
+          test -s sign-work/rules-manifest.json.minisig
+          minisign -V -m sign-work/rules-manifest.json \
+            -x sign-work/rules-manifest.json.minisig -p minisign.pub
+          echo "✅ Manifest 已签名并通过 minisign.pub 自验"
+
+      - name: 上传签名到草稿 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" sign-work/rules-manifest.json.minisig \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          echo "✅ rules-manifest.json.minisig 已上传到 $TAG"
